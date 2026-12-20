@@ -1,0 +1,69 @@
+# Search Service — despliegue en Coolify (servidor de la cátedra)
+#
+# Igual que docker-compose.yml, pero adaptado a Coolify:
+#  - Sin "ports:": el acceso público entra por el proxy de Coolify. En Domains se le
+#    asigna un dominio SOLO al servicio "gateway" (puerto 80). Además, en un servidor
+#    compartido los puertos fijos chocarían con los de otros alumnos.
+#  - Sin "image:" fijo: cada proyecto construye sus propias imágenes (si no, dos
+#    alumnos con el mismo nombre de imagen se pisarían).
+#  - Sin env_file: las variables se cargan en Coolify > Environment Variables.
+#    Las marcadas con :? son obligatorias (Coolify no despliega si están vacías).
+#  - El front se despliega aparte (otro recurso, desde su propio repositorio).
+#
+#  navegador / front ──► gateway ─┬─► sites-api (x2)  ──┐
+#  apps externas     ──►          └─► search-api (x2) ──┴──► MongoDB Atlas ◄── crawler-worker
+
+x-backend: &backend
+  build: .
+  restart: unless-stopped
+  expose:
+    - "3000"
+  environment:
+    PORT: "3000"
+    MONGODB_URI: ${MONGODB_URI:?}
+    AUTH0_DOMAIN: ${AUTH0_DOMAIN:?}
+    AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:?}
+    AUTH0_CLAIMS_NAMESPACE: ${AUTH0_CLAIMS_NAMESPACE:-}
+    AUTH_DISABLED: "false"
+    CRAWLER_SITE_CONCURRENCY: ${CRAWLER_SITE_CONCURRENCY:-2}
+    CRAWLER_PAGE_CONCURRENCY: ${CRAWLER_PAGE_CONCURRENCY:-5}
+    CRAWLER_MAX_PAGES: ${CRAWLER_MAX_PAGES:-200}
+    CRAWLER_FETCH_TIMEOUT_MS: ${CRAWLER_FETCH_TIMEOUT_MS:-15000}
+    CRAWLER_LOCK_MINUTES: ${CRAWLER_LOCK_MINUTES:-30}
+    CRAWLER_KEEP_SNAPSHOTS: ${CRAWLER_KEEP_SNAPSHOTS:-10}
+    CRAWLER_SAME_DOMAIN_ONLY: ${CRAWLER_SAME_DOMAIN_ONLY:-true}
+    SCRIPT_TIMEOUT_MS: ${SCRIPT_TIMEOUT_MS:-2000}
+    SEARCH_LANGUAGE: ${SEARCH_LANGUAGE:-spanish}
+
+services:
+  # Único servicio con dominio público (Coolify > Domains, puerto 80)
+  gateway:
+    build: ./nginx
+    restart: unless-stopped
+    expose:
+      - "80"
+    depends_on:
+      - sites-api-1
+      - sites-api-2
+      - search-api-1
+      - search-api-2
+
+  sites-api-1:
+    <<: *backend
+    command: ["node", "dist/apps/sites-api/main.js"]
+
+  sites-api-2:
+    <<: *backend
+    command: ["node", "dist/apps/sites-api/main.js"]
+
+  search-api-1:
+    <<: *backend
+    command: ["node", "dist/apps/search-api/main.js"]
+
+  search-api-2:
+    <<: *backend
+    command: ["node", "dist/apps/search-api/main.js"]
+
+  crawler-worker:
+    <<: *backend
+    command: ["node", "dist/apps/crawler-worker/main.js"]

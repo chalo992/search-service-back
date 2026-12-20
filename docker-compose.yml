@@ -1,0 +1,78 @@
+# Search Service — arquitectura de microservicios
+#
+#                         ┌──────────────► sites-api (x2) ──┐
+#  navegador / front ──►  gateway (Nginx :80)               ├──► MongoDB Atlas ◄── crawler-worker
+#  sitios externos   ──►  └── /search ──► search-api (x2) ──┘     (Change Streams)
+#
+# - gateway:        único punto de entrada; enruta /search a search-api y el resto a sites-api.
+# - sites-api:      login SSO, cuentas, sitios, snapshots, documentos, admin y chat (lo usa el front).
+# - search-api:     GET /search con API Key (lo integran otros sitios); se escala por separado.
+# - crawler-worker: ejecuta el job de crawling según la frecuencia de cada sitio.
+# - front:          interfaz web (Next.js) en http://localhost:3001
+#
+# La URI de MongoDB y Auth0 se leen del archivo .env (ver .env.example).
+
+x-backend: &backend
+  image: search-service:latest
+  build: .
+  env_file: .env
+  restart: unless-stopped
+  expose:
+    - "3000"
+  environment:
+    PORT: "3000"
+
+services:
+  gateway:
+    image: nginx:alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - sites-api-1
+      - sites-api-2
+      - search-api-1
+      - search-api-2
+    ports:
+      - "80:80"
+    restart: unless-stopped
+
+  sites-api-1:
+    <<: *backend
+    command: ["node", "dist/apps/sites-api/main.js"]
+    cpu_quota: 25000          # 25% de un core por réplica, como en el taller de cluster
+    ports:
+      - "81:3000"             # acceso directo a una réplica (para pruebas de carga sin balanceo)
+
+  sites-api-2:
+    <<: *backend
+    command: ["node", "dist/apps/sites-api/main.js"]
+    cpu_quota: 25000
+
+  search-api-1:
+    <<: *backend
+    command: ["node", "dist/apps/search-api/main.js"]
+    cpu_quota: 25000
+    ports:
+      - "82:3000"
+
+  search-api-2:
+    <<: *backend
+    command: ["node", "dist/apps/search-api/main.js"]
+    cpu_quota: 25000
+
+  crawler-worker:
+    <<: *backend
+    command: ["node", "dist/apps/crawler-worker/main.js"]
+    cpu_quota: 50000
+
+  front:
+    build:
+      context: ../../search-service-front/search-service-front
+      args:
+        # El navegador habla siempre con el gateway
+        NEXT_PUBLIC_API_URL: http://localhost
+    ports:
+      - "3001:3001"
+    depends_on:
+      - gateway
+    restart: unless-stopped
