@@ -1,28 +1,62 @@
 # Search Service — arquitectura de microservicios
 #
 #                         ┌──────────────► sites-api (x2) ──┐
-#  navegador / front ──►  gateway (Nginx :80)               ├──► MongoDB Atlas ◄── crawler-worker
-#  sitios externos   ──►  └── /search ──► search-api (x2) ──┘     (Change Streams)
+#  navegador / front ──►  gateway (Nginx :80)               ├──► MongoDB ◄── crawler-worker
+#  sitios externos   ──►  └── /search ──► search-api (x2) ──┘   (Change Streams)
 #
 # - gateway:        único punto de entrada; enruta /search a search-api y el resto a sites-api.
 # - sites-api:      login SSO, cuentas, sitios, snapshots, documentos, admin y chat (lo usa el front).
 # - search-api:     GET /search con API Key (lo integran otros sitios); se escala por separado.
 # - crawler-worker: ejecuta el job de crawling según la frecuencia de cada sitio.
+# - mongo:          MongoDB local (replica set de un nodo: los Change Streams lo necesitan).
 # - front:          interfaz web (Next.js) en http://localhost:3001
 #
-# La URI de MongoDB y Auth0 se leen del archivo .env (ver .env.example).
+# Funciona "desde cero" (git clone + docker compose up --build), sin archivos .env:
+#  - Base de datos: usa el MongoDB local del stack. Para usar Atlas, poner MONGODB_URI en .env.
+#  - Auth0: los valores por defecto son los del tenant del proyecto (son públicos: dominio,
+#    client id y audience; no hay secretos). Se pueden cambiar en .env.
+#  - Front: se busca en ../search-service-front (los dos repos clonados uno al lado del otro).
+#    Si está en otro lugar, poner FRONT_DIR en .env.
 
 x-backend: &backend
-  image: search-service:latest
   build: .
-  env_file: .env
+  image: search-service:latest
+  env_file:
+    - path: .env
+      required: false        # opcional: los valores por defecto alcanzan para levantar todo
   restart: unless-stopped
+  depends_on:
+    mongo:
+      condition: service_healthy
   expose:
     - "3000"
   environment:
     PORT: "3000"
+    MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/search-service?replicaSet=rs0}
+    AUTH0_DOMAIN: ${AUTH0_DOMAIN:-dev-sj7xkbec706mexg3.us.auth0.com}
+    AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://search-service-api}
 
 services:
+  # Base de datos local. El healthcheck inicializa el replica set "rs0" la primera vez
+  # y da OK recién cuando el nodo es PRIMARY. Los datos quedan en el volumen mongo-data.
+  mongo:
+    image: mongo:8.0
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) }; quit(db.hello().isWritablePrimary ? 0 : 1)"
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
   gateway:
     image: nginx:alpine
     volumes:
@@ -67,12 +101,19 @@ services:
 
   front:
     build:
-      context: ../../search-service-front/search-service-front
+      context: ${FRONT_DIR:-../search-service-front}
       args:
         # El navegador habla siempre con el gateway
         NEXT_PUBLIC_API_URL: http://localhost
+        NEXT_PUBLIC_AUTH0_DOMAIN: ${NEXT_PUBLIC_AUTH0_DOMAIN:-dev-sj7xkbec706mexg3.us.auth0.com}
+        NEXT_PUBLIC_AUTH0_CLIENT_ID: ${NEXT_PUBLIC_AUTH0_CLIENT_ID:-2Gmw9CgcqUVfGSX2AEnzVgqnW8l5VfgV}
+        NEXT_PUBLIC_AUTH0_AUDIENCE: ${NEXT_PUBLIC_AUTH0_AUDIENCE:-https://search-service-api}
+        NEXT_PUBLIC_AUTH0_CONNECTION: ${NEXT_PUBLIC_AUTH0_CONNECTION:-google-oauth2}
     ports:
       - "3001:3001"
     depends_on:
       - gateway
     restart: unless-stopped
+
+volumes:
+  mongo-data:

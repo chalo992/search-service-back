@@ -10,7 +10,7 @@ flowchart LR
   X[Sitios externos] -->|GET /search + API Key| G
   G -->|/search| S1[search-api x2]
   G -->|resto| A1[sites-api x2]
-  A1 --> M[(MongoDB Atlas)]
+  A1 --> M[(MongoDB)]
   S1 --> M
   W[crawler-worker] --> M
   M -. Change Streams .-> W
@@ -33,26 +33,71 @@ Cada respuesta trae el header `X-Served-By` con el servicio y el contenedor que 
 
 ## Puesta en marcha
 
-**Desarrollo** (todo en un solo proceso, con recarga automática):
+### Desde cero con Docker (recomendado)
+
+Requisitos: **Git** y **Docker Desktop** (o Docker Engine con Compose v2.24+). No hace falta Node,
+ni una base de datos, ni crear archivos `.env`.
+
+```bash
+# 1. Clonar los dos repos UNO AL LADO DEL OTRO, en una carpeta nueva
+mkdir search-service && cd search-service
+git clone https://github.com/chalo992/search-service-back.git
+git clone https://github.com/chalo992/search-service-front.git
+
+# 2. Levantar todo (la primera vez tarda unos minutos: construye las imágenes)
+cd search-service-back
+docker compose up --build
+```
+
+Queda funcionando:
+
+| Qué | Dónde |
+|---|---|
+| Front (web) | http://localhost:3001 |
+| Gateway / API | http://localhost (Swagger de sites-api en `/api`, de search-api en `/search-docs`) |
+| Réplicas sueltas (sin balanceo) | sites-api-1 en http://localhost:81, search-api-1 en http://localhost:82 |
+
+- **Base de datos**: el stack trae su propio MongoDB (servicio `mongo`, replica set de un nodo porque
+  el crawler y el chat usan Change Streams). Arranca vacío y los datos quedan en el volumen `mongo-data`.
+- **Login**: entrar con Google desde http://localhost:3001. La cuenta se crea sola con rol **user**.
+  La primera vez Auth0 puede mostrar una pantalla "Authorize App": aceptarla.
+- Los puertos **80, 81, 82 y 3001** tienen que estar libres.
+
+**3. Hacerse administrador** (para cargar sitios). Primero iniciar sesión una vez en la web, y después:
+
+```bash
+docker compose exec sites-api-1 node scripts/set-role.js tu-email@gmail.com admin
+```
+
+Recargar la página: aparece el panel de administración (Todos los sitios, Usuarios, Mensajes).
+
+Para frenar todo: `docker compose down` (agregar `-v` para borrar también la base de datos).
+
+**Opcional (`.env`)**: con `cp .env.example .env` se pueden cambiar los valores por defecto, por
+ejemplo `MONGODB_URI` para usar MongoDB Atlas en lugar de la base local, o `FRONT_DIR` si el repo
+del front no está en `../search-service-front`.
+
+### Desarrollo sin Docker
+
+Necesita Node 22 y un MongoDB con replica set (por ejemplo Atlas):
 
 ```bash
 npm install
-cp .env.example .env      # completar MONGODB_URI y Auth0
+cp .env.example .env      # completar MONGODB_URI
 npm run start:dev         # http://localhost:3000 — Swagger en /api
 npm test
+npm run set-role -- tu-email@gmail.com admin   # después de haber iniciado sesión una vez
 ```
 
-**Microservicios con Docker** (gateway + 2 sites-api + 2 search-api + crawler-worker + front):
+Para correr un microservicio suelto: `npm run build` y después `npm run start:sites-api`,
+`start:search-api` o `start:crawler-worker`. El front se levanta aparte con `npm run dev`
+(ver su README).
 
-```bash
-docker compose up --build
-# Front:   http://localhost:3001
-# Gateway: http://localhost  (Swagger de sites-api en /api, de search-api en /search-docs)
-```
+### Despliegue en Coolify
 
-El servicio `front` se construye desde `../../search-service-front/search-service-front` (las dos carpetas
-tienen que estar una al lado de la otra, como ahora). Para correr un microservicio suelto sin Docker:
-`npm run build` y después `npm run start:sites-api`, `start:search-api` o `start:crawler-worker`.
+`docker-compose.coolify.yml` es la versión para el servidor de la cátedra: sin puertos publicados
+(el dominio se asigna al servicio `gateway`), con MongoDB dentro del stack y el front como otro recurso
+(Dockerfile del repo del front, puerto 3001, variables `NEXT_PUBLIC_*` como variables de build).
 
 ## Flujo
 
