@@ -38,6 +38,10 @@ Cada respuesta trae el header `X-Served-By` con el servicio y el contenedor que 
 Requisitos: **Git** y **Docker Desktop** (o Docker Engine con Compose v2.24+). No hace falta Node,
 ni una base de datos, ni crear archivos `.env`.
 
+> **Antes de empezar, abrí Docker Desktop** y esperá a que diga **"Engine running"**. Si no está abierto,
+> `docker compose` falla con un error como `open //./pipe/dockerDesktopLinuxEngine: The system cannot
+> find the file specified`. En Windows, la primera instalación de Docker Desktop puede pedir reiniciar.
+
 ```bash
 # 1. Clonar los dos repos UNO AL LADO DEL OTRO, en una carpeta nueva
 mkdir search-service && cd search-service
