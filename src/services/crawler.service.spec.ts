@@ -26,6 +26,9 @@ describe('CrawlerService', () => {
   let baseUrl: string;
   let inserted: any[];
   let crawler: CrawlerService;
+  let oldSnapshots: { _id: string }[];
+  let lastGood: { _id: string } | null;
+  let deletedSnapshots: string[];
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -43,17 +46,29 @@ describe('CrawlerService', () => {
 
   beforeEach(() => {
     inserted = [];
+    oldSnapshots = [];
+    lastGood = null;
+    deletedSnapshots = [];
     const chain = {
       sort: () => chain,
       skip: () => chain,
       select: () => chain,
       lean: () => chain,
-      exec: async () => [],
+      exec: async () => oldSnapshots,
+    };
+    const lastGoodChain = {
+      sort: () => lastGoodChain,
+      select: () => lastGoodChain,
+      lean: () => lastGoodChain,
+      exec: async () => lastGood,
     };
     const snapshotModel: any = {
       create: async (data: any) => ({ _id: 'snap1', ...data, save: jest.fn() }),
       find: () => chain,
-      deleteMany: () => ({ exec: async () => undefined }),
+      findOne: () => lastGoodChain,
+      deleteMany: (filter: any) => ({
+        exec: async () => void deletedSnapshots.push(...filter._id.$in),
+      }),
     };
     const documentModel: any = {
       insertMany: async (docs: any[]) => inserted.push(...docs),
@@ -113,6 +128,13 @@ describe('CrawlerService', () => {
     );
     expect(snapshot.status).toBe(SnapshotStatus.FAILED);
     expect(snapshot.crawlErrors[0].message).toContain('404');
+  });
+
+  it('la limpieza no borra la última revisión buena aunque sea vieja', async () => {
+    oldSnapshots = [{ _id: 'buena' }, { _id: 'vieja' }];
+    lastGood = { _id: 'buena' };
+    await crawler.crawl(site(1, { url: `${baseUrl}/no-existe` }));
+    expect(deletedSnapshots).toEqual(['vieja']);
   });
 
   it('preview: devuelve documentos y links de una página sin guardar nada', async () => {

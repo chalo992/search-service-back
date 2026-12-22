@@ -235,12 +235,14 @@ export class CrawlSchedulerService
   }
 
   private async runSite(site: SiteDocument) {
-    let snapshotId: unknown;
+    let goodSnapshotId: unknown;
     let status: string = SnapshotStatus.FAILED;
     try {
       const snapshot = await this.crawler.crawl(site as any);
-      snapshotId = snapshot._id;
       status = snapshot.status;
+      // La búsqueda usa `lastSnapshot`: si esta revisión falló (sitio caído), se
+      // mantiene la última buena para que el sitio no desaparezca de los resultados.
+      if (status === SnapshotStatus.COMPLETED) goodSnapshotId = snapshot._id;
     } catch (err) {
       this.logger.error(
         `Falló el crawling de "${site.name}": ${(err as Error).message}`,
@@ -256,7 +258,7 @@ export class CrawlSchedulerService
                 lockedUntil: null,
                 lastRunAt: finished,
                 lastStatus: status,
-                ...(snapshotId ? { lastSnapshot: snapshotId } : {}),
+                ...(goodSnapshotId ? { lastSnapshot: goodSnapshotId } : {}),
                 // Próxima ejecución con la frecuencia VIGENTE (por si se modificó durante el crawling)
                 nextRunAt: {
                   $add: [

@@ -41,6 +41,10 @@ function fakeSiteModel(db: Map<string, any>, stream: EventEmitter) {
             lockedUntil: null,
             lastRunAt: new Date(now),
             nextRunAt: new Date(now + site.frequency * MIN),
+            lastStatus: update[0].$set.lastStatus,
+            ...('lastSnapshot' in update[0].$set
+              ? { lastSnapshot: update[0].$set.lastSnapshot }
+              : {}),
           });
         return exec(site ? { ...site } : null);
       }
@@ -58,6 +62,7 @@ describe('CrawlSchedulerService', () => {
   let db: Map<string, any>;
   let stream: EventEmitter;
   let crawled: string[];
+  let nextResult: { _id: string; status: string };
   let scheduler: CrawlSchedulerService;
 
   beforeEach(async () => {
@@ -65,10 +70,11 @@ describe('CrawlSchedulerService', () => {
     db = new Map();
     stream = new EventEmitter();
     crawled = [];
+    nextResult = { _id: 'snap', status: 'completed' };
     const crawler: any = {
       crawl: async (site: any) => (
         crawled.push(site.name),
-        { _id: 'snap', status: 'completed' }
+        nextResult
       ),
     };
     scheduler = new CrawlSchedulerService(
@@ -168,6 +174,23 @@ describe('CrawlSchedulerService', () => {
     expect(scheduler.scheduledCount).toBe(0);
     await jest.advanceTimersByTimeAsync(30 * MIN);
     expect(crawled).toEqual([]);
+  });
+
+  it('una revisión fallida no reemplaza a la última buena (la que usa la búsqueda)', async () => {
+    addSite('A', 5, 5);
+    await scheduler.onApplicationBootstrap();
+
+    nextResult = { _id: 'buena', status: 'completed' };
+    await jest.advanceTimersByTimeAsync(5 * MIN);
+    expect(db.get('A')).toMatchObject({ lastSnapshot: 'buena', lastStatus: 'completed' });
+
+    nextResult = { _id: 'caido', status: 'failed' };
+    await jest.advanceTimersByTimeAsync(5 * MIN);
+    expect(db.get('A')).toMatchObject({ lastSnapshot: 'buena', lastStatus: 'failed' });
+
+    nextResult = { _id: 'nueva', status: 'completed' };
+    await jest.advanceTimersByTimeAsync(5 * MIN);
+    expect(db.get('A')).toMatchObject({ lastSnapshot: 'nueva', lastStatus: 'completed' });
   });
 
   it('si otro nodo ya lo tomó, no lo corre dos veces', async () => {

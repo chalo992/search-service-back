@@ -46,6 +46,7 @@ export class Site {
   @Prop({ type: Date })
   lastRunAt?: Date;
 
+  // Última revisión que salió BIEN (la que usa la búsqueda)
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Snapshot' })
   lastSnapshot?: Types.ObjectId;
 

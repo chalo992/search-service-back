@@ -339,9 +339,19 @@ export class CrawlerService {
       .filter(Boolean);
   }
 
-  /** Deja solo los últimos N snapshots del sitio (y sus documentos) para no llenar la base. */
+  /**
+   * Deja solo los últimos N snapshots del sitio (y sus documentos) para no llenar la base.
+   * El último que salió bien nunca se borra, aunque después haya habido N fallidos:
+   * es el que usa la búsqueda.
+   */
   private async pruneOldSnapshots(siteId: unknown) {
     if (this.keepSnapshots <= 0) return;
+    const lastGood = await this.snapshotModel
+      .findOne({ site: siteId, status: SnapshotStatus.COMPLETED })
+      .sort({ startedAt: -1 })
+      .select('_id')
+      .lean()
+      .exec();
     const old = await this.snapshotModel
       .find({ site: siteId, status: { $ne: SnapshotStatus.RUNNING } })
       .sort({ startedAt: -1 })
@@ -349,8 +359,10 @@ export class CrawlerService {
       .select('_id')
       .lean()
       .exec();
-    if (!old.length) return;
-    const ids = old.map((s) => s._id);
+    const ids = old
+      .map((s) => s._id)
+      .filter((id) => String(id) !== String(lastGood?._id));
+    if (!ids.length) return;
     await this.documentModel.deleteMany({ snapshot: { $in: ids } }).exec();
     await this.snapshotModel.deleteMany({ _id: { $in: ids } }).exec();
   }
